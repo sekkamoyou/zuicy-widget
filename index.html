@@ -71,6 +71,8 @@
       const artworkColorCache = new Map();
       let trackId = null;
       let playbackState = "stopped";
+      let snapshotAuthFailed = false;
+      let snapshotRequestId = 0;
       let snapshotRetryCount = 0;
       let snapshotRetryTimer = null;
       let pauseTimer = null;
@@ -238,6 +240,7 @@
       }
 
       function show() {
+        if (snapshotAuthFailed || !title.textContent) return;
         clearTimeout(pauseTimer);
         pauseTimer = null;
         if (!widget.classList.contains("is-hidden")) return;
@@ -538,6 +541,7 @@
       }
 
       function applyWidgetConfig(config, source = "none") {
+        if (bridgedConfig && source !== "bridge") return;
         const configuredHost = typeof config?.host === "string" ? config.host.trim() : "";
         const configuredToken = typeof config?.token === "string" ? config.token : "";
         const configuredBg = validBgModes.includes(config?.bg) ? config.bg : "art";
@@ -694,6 +698,7 @@
       }
 
       window.addEventListener("message", event => {
+        if (event.source !== window.parent || (canFetchLocalFiles && event.origin !== location.origin)) return;
         const message = event.data;
         if (!message || typeof message !== "object") return;
         if (message.type === "zuicy:config" && message.config && typeof message.config === "object") {
@@ -743,7 +748,14 @@
         const text = response.status === 204 ? "" : await response.text();
         if (!response.ok) {
           const error = new Error(`${path}: ${response.status}`);
+          error.status = response.status;
           error.summary = text.slice(0, 300);
+          try {
+            const body = JSON.parse(text);
+            error.code = body?.error?.code ?? body?.code ?? body?.error;
+          } catch {
+            // Older servers can respond with a plain-text error.
+          }
           throw error;
         }
         if (response.status === 204) return null;
@@ -753,6 +765,21 @@
           error.summary = text.slice(0, 300);
           throw error;
         }
+      }
+
+      function reportSnapshotFailure(version, error) {
+        if (error.status === 401 || error.status === 403) {
+          snapshotAuthFailed = true;
+          hideNow();
+          const detail = error.code === "INSUFFICIENT_SCOPE"
+            ? "Playback permission required"
+            : "check the app token and Playback permission";
+          const warning = `Cider ${version}: ${detail}`;
+          recordDebugWarning(warning);
+          console.warn(warning);
+          return;
+        }
+        console.warn(`Cider ${version} snapshot unavailable`, error.summary ?? error.message);
       }
 
       function scheduleSnapshotRetry() {
@@ -765,31 +792,37 @@
       }
 
       async function loadSnapshot() {
-        let v2Available = false;
+        const requestId = ++snapshotRequestId;
+        let v2RouteMissing = false;
         try {
           const rawPayload = await getJson("/api/v2/playback");
+          if (requestId !== snapshotRequestId) return;
           const payload = unwrap(rawPayload);
           if (!payload || typeof payload !== "object") {
             const error = new Error("Invalid v2 payload");
             error.summary = snapshotSummary(rawPayload);
             throw error;
           }
-          v2Available = true;
+          snapshotAuthFailed = false;
           debugApi = "api: v2";
           updateDebugOverlay();
           setTrack(payload.nowPlaying);
           setTime(payload.time);
           setPlaybackState(payload.state ?? (payload.time?.isPlaying ? "playing" : "paused"));
         } catch (error) {
-          console.warn("Cider v2 snapshot unavailable", error.summary ?? error.message);
+          if (requestId !== snapshotRequestId) return;
+          v2RouteMissing = error.status === 404 && (!error.code || error.code === "Not Found" || error.code === "ROUTE_NOT_FOUND");
+          reportSnapshotFailure("v2", error);
         }
 
-        if (!v2Available) {
+        if (v2RouteMissing) {
           try {
             const [nowPlaying, isPlaying] = await Promise.all([
               getJson("/api/v1/playback/now-playing"),
               getJson("/api/v1/playback/is-playing")
             ]);
+            if (requestId !== snapshotRequestId) return;
+            snapshotAuthFailed = false;
             debugApi = "api: v1";
             updateDebugOverlay();
             const info = unwrap(nowPlaying);
@@ -806,7 +839,8 @@
               : Boolean(playing?.isPlaying ?? playing?.is_playing ?? playing?.playing);
             setPlaybackState(isActive ? "playing" : "paused");
           } catch (error) {
-            console.warn("Cider v1 snapshot unavailable", error.summary ?? error.message);
+            if (requestId !== snapshotRequestId) return;
+            reportSnapshotFailure("v1", error);
           }
         }
 
@@ -818,6 +852,7 @@
         switch (message.type) {
           case "playbackStatus.nowPlayingItemDidChange":
             setTrack(message.data);
+            if (playbackState === "playing") show();
             break;
           case "playbackStatus.playbackTimeDidChange":
             setTime(message.data);

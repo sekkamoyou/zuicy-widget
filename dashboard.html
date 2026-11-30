@@ -542,7 +542,7 @@
         if (socketConnected) {
           apiStatus.textContent = restAvailable
             ? `Cider 연결됨 — ${restDiagnostic}`
-            : "Cider 연결됨 — REST 접근 차단됨: 브라우저 보안(CORS) 때문일 수 있으며 OBS 위젯 동작에는 영향 없습니다.";
+            : "Cider 연결됨 — REST API에 접근할 수 없습니다. 브라우저 연결 환경을 확인해 주세요.";
           return;
         }
         apiStatus.textContent = restAvailable ? restDiagnostic : "Cider 미연결";
@@ -618,26 +618,23 @@
       async function refreshDiagnostics() {
         restAvailable = false;
         try {
-          const v2 = await apiFetch("/api/v2/playback");
-          if (v2.status === 200) {
+          for (const [version, path] of [["v2", "/api/v2/playback"], ["v1", "/api/v1/playback/active"]]) {
+            const response = await apiFetch(path);
+            let status;
+            if (response.ok) {
+              status = "REST API가 정상입니다";
+            } else if (response.status === 401) {
+              status = "Cider 앱 토큰을 확인해 주세요";
+            } else if (response.status === 403) {
+              const body = await response.json().catch(() => null);
+              const code = body?.error?.code ?? body?.error;
+              if (code === "UNAUTHORIZED_APP_TOKEN") status = "Cider 앱 토큰을 확인해 주세요";
+              if (code === "INSUFFICIENT_SCOPE") status = "Cider 앱 토큰에 재생 권한(Playback)이 필요합니다";
+            }
+            if (!status) continue;
             restAvailable = true;
-            restDiagnostic = "REST API가 정상입니다 (v2, 토큰 정상)";
-            renderDiagnostics();
-            return;
-          }
-          if (v2.status === 401) {
-            restAvailable = true;
-            restDiagnostic = "REST API가 응답합니다 (v2, 토큰 필요 — Cider 설정에서 해제하거나 token 입력)";
-            renderDiagnostics();
-            return;
-          }
-          const v1 = await apiFetch("/api/v1/playback/active");
-          if (v1.status === 204) {
-            restAvailable = true;
-            restDiagnostic = "REST API가 정상입니다 (v1, 토큰 정상)";
-          } else if (v1.status === 401) {
-            restAvailable = true;
-            restDiagnostic = "REST API가 응답합니다 (v1, 토큰 필요 — Cider 설정에서 해제하거나 token 입력)";
+            restDiagnostic = `${status} (${version})`;
+            break;
           }
         } catch {
           // file:// pages can be blocked by CORS even when Cider is available.
@@ -660,12 +657,27 @@
         return [];
       }
 
+      async function loadUpcomingItems() {
+        const positionResponse = await apiFetch("/api/v2/queue/position");
+        if (positionResponse.status === 404) {
+          const legacyResponse = await apiFetch("/api/v1/playback/queue");
+          if (!legacyResponse.ok) throw new Error(`queue: ${legacyResponse.status}`);
+          return findQueueArray(unwrap(await legacyResponse.json()));
+        }
+        if (!positionResponse.ok) throw new Error(`queue position: ${positionResponse.status}`);
+        const { position, total } = unwrap(await positionResponse.json());
+        if (!Number.isInteger(position)) throw new Error("invalid queue position");
+        const offset = Math.max(0, position + 1);
+        if (offset >= total) return [];
+
+        const response = await apiFetch(`/api/v2/queue?offset=${offset}&limit=3`);
+        if (!response.ok) throw new Error(`queue: ${response.status}`);
+        return unwrap(await response.json()).items.map(item => item.track);
+      }
+
       async function refreshQueue() {
         try {
-          const response = await apiFetch("/api/v1/playback/queue");
-          if (!response.ok) throw new Error(`queue: ${response.status}`);
-          const payload = await response.json();
-          const tracks = findQueueArray(unwrap(payload)).map(trackFromQueueItem).filter(Boolean).slice(0, 3);
+          const tracks = (await loadUpcomingItems()).map(trackFromQueueItem).filter(Boolean).slice(0, 3);
           if (!tracks.length) throw new Error("queue payload has no tracks");
           upNextList.replaceChildren(...tracks.map(track => {
             const item = document.createElement("li");

@@ -6,25 +6,26 @@ A Now Playing widget for OBS that shows what's playing in [Cider](https://cider.
 
 - Theme colors follow the album art
 - Background: album art, artist photo, or solid color
-- Detects the Cider 2.x and 3.x APIs automatically
-- No server or build step. Just add `index.html` to OBS
+- Supports Cider playback API v1 and v2
+- Add it to OBS as a Browser source with no build step
 
 ## Setup
 
 ### 1. Cider
 
-Turn on RPC/API and WebSocket in Settings → Connectivity. If you want authentication, get a token from Manage External Application Access on the same screen.
-
-To check that it's on:
-
-```sh
-curl -i http://localhost:10767/api/v1/playback/active   # Cider 2.x: 204
-curl -i http://localhost:10767/api/v2/playback          # Cider 3.x: 200
-```
+Turn on RPC/API and WebSocket in Settings → Connectivity. If authentication is enabled, create an app token under API Tokens on the same screen. The widget needs **Playback** access, and the dashboard needs **Queue** access to list upcoming tracks.
 
 ### 2. OBS
 
-Add a Browser source, check **Local file**, and pick `index.html`. Size: 460 × 120.
+Add a Browser source in OBS and set its size to 460 × 120. If Cider allows local file connections, check **Local file** and pick `index.html`.
+
+If Cider blocks the local file connection, run this command from the extracted widget folder (requires Python 3). In OBS, uncheck **Local file** and enter `http://localhost:8080/index.html` as the URL. The dashboard is at `http://localhost:8080/dashboard.html`.
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1
+```
+
+If you need a token, connect the widget folder in the dashboard and then enter the token. The OBS widget reads the configuration files saved to that folder.
 
 The widget only shows while something is playing. It hides 2 seconds after you pause, and right away if Cider disconnects.
 
@@ -78,8 +79,7 @@ window.__zuicyArtistImages = {
 
 ## Troubleshooting
 
-- Widget not showing: make sure something is playing in Cider and the `curl` commands above respond.
-- Using a token and the first track doesn't show up: requests from `file://` with a token header can get blocked by CORS. Turning off the token requirement in Cider is the easy fix.
+- If the widget is missing, play a track in Cider and check the connection and app token in the dashboard. If `file://` is blocked, use the local HTTP setup above.
 - Settings not applying: check that `widget-config.js` is next to `index.html`.
 - Still stuck: add `"debug": true` to the config. The widget will show where it read its config from, where the artist photo came from, the API version, and the socket state.
 

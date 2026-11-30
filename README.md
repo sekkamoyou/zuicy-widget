@@ -6,25 +6,26 @@
 
 - 앨범아트 색에 맞춘 자동 테마
 - 앨범아트 / 아티스트 사진 / 단색 배경
-- Cider 2.x, 3.x 지원
-- 서버나 빌드 없이 OBS에 `index.html`만 등록하면 동작
+- Cider 재생 API v1, v2 지원
+- 빌드 없이 OBS 브라우저 소스에 추가
 
 ## 사용법
 
 ### 1. Cider 설정
 
-Settings → Connectivity에서 RPC/API와 WebSocket을 켜 주세요. 인증을 쓰려면 같은 화면의 Manage External Application Access에서 토큰을 발급받으면 됩니다.
-
-RPC 응답은 아래 명령으로 확인합니다.
-
-```sh
-curl -i http://localhost:10767/api/v1/playback/active   # Cider 2.x: 204
-curl -i http://localhost:10767/api/v2/playback          # Cider 3.x: 200
-```
+Settings → Connectivity에서 RPC/API와 WebSocket을 켜 주세요. 인증이 켜져 있다면 같은 화면의 API Tokens에서 앱 토큰을 만드세요. 재생 정보에는 **Playback**, 대시보드의 다음 곡에는 **Queue** 권한이 필요합니다.
 
 ### 2. OBS에 추가
 
-소스 추가 → 브라우저에서 **로컬 파일**을 체크하고 `index.html`을 선택합니다. 크기는 460 × 120으로 맞춰 주세요.
+OBS에서 브라우저 소스를 추가하고 크기를 460 × 120으로 맞춰 주세요. Cider가 로컬 파일 연결을 허용하면 **로컬 파일**을 체크하고 `index.html`을 선택하세요.
+
+로컬 파일에서 연결이 막히면 압축을 푼 위젯 폴더에서 아래 명령을 실행하세요(Python 3 필요). OBS의 **로컬 파일** 체크를 끄고 URL에 `http://localhost:8080/index.html`을 넣으세요. 대시보드는 `http://localhost:8080/dashboard.html`에서 열 수 있습니다.
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1
+```
+
+토큰이 필요하면 대시보드에서 위젯 폴더를 연결한 다음 토큰을 입력하세요. OBS 위젯은 그 폴더에 저장된 설정 파일을 읽습니다.
 
 위젯은 곡이 재생 중일 때만 보입니다. 일시정지하면 2초 뒤에, Cider 연결이 끊기면 바로 사라집니다.
 
@@ -78,8 +79,7 @@ window.__zuicyArtistImages = {
 
 ## 안 될 때
 
-- 위젯이 안 보이면 Cider에서 곡이 재생 중인지, 위의 `curl` 명령이 응답하는지 확인해 주세요.
-- 토큰을 쓰는데 첫 곡 정보가 안 나온다면 CORS 문제일 수 있습니다. `file://`에서 토큰 헤더를 보내면 막히기도 해서, Cider에서 토큰 요구를 끄는 게 가장 간단합니다.
+- 위젯이 안 보이면 Cider에서 곡을 재생하고, 대시보드에서 연결 상태와 앱 토큰을 확인해 주세요. `file://`에서 연결이 막히면 위의 로컬 HTTP 방식으로 열어 주세요.
 - 설정이 반영되지 않으면 `index.html`과 같은 폴더에 `widget-config.js`가 있는지 확인해 주세요.
 - 그래도 원인을 모르겠다면 설정에 `"debug": true`를 넣어 보세요. 위젯 하단에 설정을 어디서 읽었는지, 아티스트 사진을 어디서 가져왔는지, API 버전과 소켓 연결 상태가 표시됩니다.
 
