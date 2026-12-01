@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-zuicy-version="dev">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -41,7 +41,8 @@
                   </div>
                   <div class="c-dashboard__field">
                     <label for="token">토큰</label>
-                    <input id="token" name="token" type="text" autocomplete="off">
+                    <input id="token" type="password" autocomplete="off" spellcheck="false">
+                    <p id="token-storage-status" class="c-dashboard__message" hidden>토큰은 이 브라우저에만 저장됩니다.</p>
                   </div>
                 </form>
                 <div class="c-dashboard__diagnostic" aria-label="연결 진단">
@@ -70,13 +71,18 @@
                   <button id="download-config" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></svg>설정 파일 다운로드</button>
                   <p id="folder-status" class="c-dashboard__message">연결·위젯 설정이 함께 저장됩니다.</p>
                 </div>
+                <div id="backup-actions" class="c-dashboard__actions" hidden>
+                  <button id="import-widget-folder" type="button" disabled>이전 위젯 폴더에서 가져오기</button>
+                  <button id="restore-widget-backup" type="button" disabled>이전 설정 복원</button>
+                  <p id="backup-status" class="c-dashboard__message" role="status">위젯 폴더를 연결하면 브라우저에 자동 백업합니다.</p>
+                </div>
                 <div class="c-dashboard__disclosure">
                   <button class="c-dashboard__disclosure-summary" type="button" aria-expanded="false">
                     OBS 등록 방법
                     <svg class="c-dashboard__disclosure-chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
                   </button>
                   <div class="c-dashboard__disclosure-body" hidden>
-                    <div class="c-dashboard__url">
+                    <div id="obs-local-instructions" class="c-dashboard__url">
                       <ol>
                         <li><span>01</span><p>브라우저 소스를 추가하고 <strong>로컬 파일</strong>을 체크합니다.</p></li>
                         <li><span>02</span><p>이 폴더의 <code>index.html</code>을 선택합니다.</p></li>
@@ -84,6 +90,10 @@
                       </ol>
                       <small>고급: http로 서빙하는 경우에만 URL 방식을 사용합니다.</small>
                       <small>문제 확인이 필요하면 설정 파일에 <code>"debug": true</code>를 넣으세요.</small>
+                    </div>
+                    <div id="obs-cider-instructions" class="c-dashboard__url" hidden>
+                      <p>OBS 브라우저 소스에서 <strong>로컬 파일</strong>을 끄고 <code id="obs-widget-url"></code>을 입력하세요. 크기는 <strong>460 × 120</strong>입니다.</p>
+                      <p>토큰을 설정하려면 URL 뒤에 <code>?setup=1</code>을 붙이고 <strong>상호작용</strong>에서 입력·저장하세요. 저장한 다음 URL에서 <code>?setup=1</code>을 지우세요.</p>
                     </div>
                   </div>
                 </div>
@@ -119,12 +129,18 @@
   <footer class="c-dashboard__copyright">© 2026 zuicy</footer>
 
   <script src="assets/js/socket.io.min.js"></script>
+  <script src="assets/js/cider-api.js"></script>
   <script>
     (() => {
       "use strict";
 
+      const ciderHosted = location.protocol === "http:" && location.pathname.startsWith("/plugins/")
+        && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+      const previewOrigin = location.protocol === "file:" ? "*" : location.origin;
       const DB_NAME = "zuicy-dashboard";
       const DB_STORE = "handles";
+      const buildVersion = document.documentElement.dataset.zuicyVersion;
+      const ARTIST_IMAGE_NAME = /^[^/\\]+\.(?:jpe?g|png|webp|gif|avif|bmp|ico)$/i;
       const SETTINGS_STORAGE = "zuicy-dashboard-settings";
       const ARTISTS_STORAGE = "zuicy-dashboard-artists";
       const MANIFEST_STORAGE = "zuicy-dashboard-manifest";
@@ -135,6 +151,7 @@
       const MANIFEST_SCRIPT_FILE = "index.js";
       const hostInput = document.getElementById("host");
       const tokenInput = document.getElementById("token");
+      const tokenStorageStatus = document.getElementById("token-storage-status");
       const bgModeInput = document.getElementById("bg-mode");
       const fontInput = document.getElementById("font");
       const preview = document.getElementById("widget-preview");
@@ -144,6 +161,9 @@
       const connectFolderButton = document.getElementById("connect-folder");
       const downloadConfigButton = document.getElementById("download-config");
       const folderStatus = document.getElementById("folder-status");
+      const importFolderButton = document.getElementById("import-widget-folder");
+      const restoreBackupButton = document.getElementById("restore-widget-backup");
+      const backupStatus = document.getElementById("backup-status");
       const socketStatus = document.getElementById("socket-status");
       const apiStatus = document.getElementById("api-status");
       const nowPlayingTrack = document.getElementById("now-playing-track");
@@ -160,7 +180,7 @@
       const upNextList = document.getElementById("up-next-list");
 
       let directoryHandle = null;
-      let artistDirectoryHandle = null;
+      let pendingFolderWrite = Promise.resolve();
       let artistManifest = {};
       let artistAliases = {};
       let dashboardSocket = null;
@@ -213,7 +233,7 @@
 
       function settings() {
         return {
-          host: hostInput.value.trim() || "localhost:10767",
+          host: ciderHosted ? location.host : hostInput.value.trim() || "localhost:10767",
           token: tokenInput.value.trim(),
           bg: bgModeInput.value,
           font: fontInput.value.trim(),
@@ -221,10 +241,19 @@
         };
       }
 
-      function applySettings(config) {
+      function fileSettings() {
+        const config = settings();
+        if (ciderHosted) {
+          delete config.host;
+          delete config.token;
+        }
+        return config;
+      }
+
+      function applySettings(config, { fromFile = false } = {}) {
         if (!config || typeof config !== "object") return;
-        if (typeof config.host === "string") hostInput.value = config.host;
-        if (typeof config.token === "string") tokenInput.value = config.token;
+        if (!ciderHosted && typeof config.host === "string") hostInput.value = config.host;
+        if (!(ciderHosted && fromFile) && typeof config.token === "string") tokenInput.value = config.token;
         if (["art", "artist", "accent"].includes(config.bg)) bgModeInput.value = config.bg;
         if (typeof config.font === "string") fontInput.value = config.font;
         configDebug = config.debug === true;
@@ -263,14 +292,20 @@
       function writeMirror(key, value) {
         try {
           localStorage.setItem(key, JSON.stringify(value));
+          return true;
         } catch {
-          // localStorage is only a dashboard bootstrap cache.
+          return false;
         }
       }
 
       function persistSettings() {
         const { host, token, bg, font } = settings();
-        writeMirror(SETTINGS_STORAGE, { host, token, bg, font });
+        const saved = writeMirror(SETTINGS_STORAGE, { host, token, bg, font });
+        if (ciderHosted) {
+          tokenStorageStatus.textContent = saved
+            ? "토큰은 이 브라우저에만 저장됩니다."
+            : "이 브라우저에 토큰을 저장할 수 없습니다.";
+        }
       }
 
       function restoreMirrors() {
@@ -318,7 +353,7 @@
       }
 
       function sendPreviewConfig() {
-        preview.contentWindow?.postMessage({ type: "zuicy:config", config: settings() }, "*");
+        preview.contentWindow?.postMessage({ type: "zuicy:config", config: settings() }, previewOrigin);
       }
 
       async function sendPreviewArtistImagesNow() {
@@ -341,7 +376,7 @@
         for (const [alias, primary] of Object.entries(artistAliases)) {
           if (dataUrls[primary]) dataUrls[alias] = dataUrls[primary];
         }
-        preview.contentWindow?.postMessage({ type: "zuicy:artist-images", manifest: dataUrls }, "*");
+        preview.contentWindow?.postMessage({ type: "zuicy:artist-images", manifest: dataUrls }, previewOrigin);
       }
 
       function sendPreviewArtistImages() {
@@ -398,8 +433,7 @@
 
       async function ensureArtistDirectory() {
         if (!directoryHandle) return null;
-        artistDirectoryHandle = await directoryHandle.getDirectoryHandle(ARTIST_DIRECTORY, { create: true });
-        return artistDirectoryHandle;
+        return directoryHandle.getDirectoryHandle(ARTIST_DIRECTORY, { create: true });
       }
 
       async function writeFile(handle, content) {
@@ -408,10 +442,210 @@
         await writable.close();
       }
 
+      function queueFolderWrite(write) {
+        const result = pendingFolderWrite.then(write);
+        pendingFolderWrite = result.catch(() => {});
+        return result;
+      }
+
+      async function readWidgetData(directory, jsonName, scriptName, globalName) {
+        let invalid = false;
+        for (const name of [jsonName, scriptName]) {
+          let file;
+          try {
+            file = await (await directory.getFileHandle(name)).getFile();
+          } catch (error) {
+            if (error.name === "NotFoundError") continue;
+            throw error;
+          }
+          try {
+            const text = (await file.text()).trim();
+            const legacy = new RegExp(`^window\\.${globalName}\\s*=\\s*([\\s\\S]+)$`);
+            const json = name === jsonName ? text : legacy.exec(text)?.[1].replace(/;\s*$/, "");
+            const value = JSON.parse(json);
+            if (value && typeof value === "object" && !Array.isArray(value)) return value;
+          } catch {
+            // The JavaScript file is a legacy fallback. Parse its data without executing it.
+          }
+          invalid = true;
+        }
+        if (invalid) throw new Error(`${jsonName}의 형식을 확인해 주세요.`);
+        return null;
+      }
+
+      function designSettings(config) {
+        const design = {};
+        if (["art", "artist", "accent"].includes(config?.bg)) design.bg = config.bg;
+        if (typeof config?.font === "string") design.font = config.font;
+        if (typeof config?.debug === "boolean") design.debug = config.debug;
+        return design;
+      }
+
+      async function readWidgetFolder(folder, { importing = false } = {}) {
+        const config = designSettings(await readWidgetData(folder, CONFIG_FILE, CONFIG_SCRIPT_FILE, "__zuicyConfig"));
+        const files = [];
+        let manifest = { images: {}, aliases: {} };
+        let imagesDirectory;
+        try {
+          imagesDirectory = await folder.getDirectoryHandle(ARTIST_DIRECTORY);
+        } catch (error) {
+          if (error.name !== "NotFoundError") throw error;
+        }
+        if (imagesDirectory) {
+          const names = new Set();
+          for await (const entry of imagesDirectory.values()) {
+            if (entry.kind !== "file" || !ARTIST_IMAGE_NAME.test(entry.name)) continue;
+            const file = await entry.getFile();
+            if (importing) {
+              const image = await createImageBitmap(file);
+              image.close();
+            }
+            files.push({ name: entry.name, data: new Blob([await file.arrayBuffer()], { type: file.type }) });
+            names.add(entry.name);
+          }
+          manifest = parseArtistManifest(await readWidgetData(imagesDirectory, MANIFEST_FILE, MANIFEST_SCRIPT_FILE, "__zuicyArtistImages"));
+          manifest.images = Object.fromEntries(Object.entries(manifest.images).filter(([, name]) => names.has(name)));
+        }
+        return { config, files, manifest };
+      }
+
+      function hasCustomWidgetData(data) {
+        const { bg, font, debug } = data.config;
+        return Boolean((bg && bg !== "art") || font || debug || data.files.length);
+      }
+
+      async function widgetBackupRecord(update) {
+        const database = await openDatabase();
+        try {
+          return await new Promise((resolve, reject) => {
+            const transaction = database.transaction(DB_STORE, update ? "readwrite" : "readonly");
+            const store = transaction.objectStore(DB_STORE);
+            const request = store.get("widget-backups");
+            let record;
+            request.onsuccess = () => {
+              record = request.result;
+              if (update) {
+                record = update(record);
+                store.put(record, "widget-backups");
+              }
+            };
+            transaction.oncomplete = () => resolve(record);
+            transaction.onabort = () => reject(transaction.error);
+          });
+        } finally {
+          database.close();
+        }
+      }
+
+      function nextWidgetBackup(record, data, { onConnect = false, restored = false } = {}) {
+        const current = { build: buildVersion, savedAt: Date.now(), data };
+        const last = record?.current;
+        // Keep the pre-update copy even if the dashboard saves new settings after an update.
+        const replaced = last && (last.build !== buildVersion || (onConnect && !hasCustomWidgetData(data)));
+        const previous = replaced && hasCustomWidgetData(last.data) ? last : record?.previous;
+        return { current, previous: restored ? null : previous };
+      }
+
+      function availableWidgetBackup(record) {
+        return record?.previous ?? (record?.current && hasCustomWidgetData(record.current.data) ? record.current : null);
+      }
+
+      function showWidgetBackup(record) {
+        const backup = availableWidgetBackup(record);
+        restoreBackupButton.disabled = !backup;
+        if (backup) {
+          const date = new Date(backup.savedAt).toLocaleString();
+          backupStatus.textContent = record.previous
+            ? `업데이트 전 백업을 복원할 수 있습니다. (${date})`
+            : `이 브라우저에 자동 백업했습니다. (${date})`;
+        }
+      }
+
+      async function saveWidgetBackup({ config, ...options } = {}) {
+        try {
+          if (config) {
+            const record = await widgetBackupRecord();
+            if (record?.current?.build === buildVersion) {
+              await widgetBackupRecord(latest => nextWidgetBackup(latest, { ...latest.current.data, config }, options))
+                .then(showWidgetBackup);
+              return;
+            }
+          }
+          const data = await readWidgetFolder(directoryHandle);
+          await widgetBackupRecord(previous => nextWidgetBackup(previous, data, options)).then(showWidgetBackup);
+          if (restoreBackupButton.disabled) backupStatus.textContent = "디자인과 아티스트 이미지를 이 브라우저에 자동 백업합니다.";
+        } catch (error) {
+          backupStatus.textContent = `자동 백업에 실패했습니다: ${error.message}`;
+        }
+      }
+
+      async function restoreWidgetData(data) {
+        await requireWidgetFolder();
+        if (data.files.length) {
+          const directory = await ensureArtistDirectory();
+          for (const file of data.files) {
+            await writeFile(await directory.getFileHandle(file.name, { create: true }), file.data);
+          }
+          const images = { ...artistManifest, ...data.manifest.images };
+          const aliases = { ...artistAliases, ...data.manifest.aliases };
+          await writeArtistFiles({
+            images,
+            aliases: Object.fromEntries(Object.entries(aliases).filter(([alias, primary]) =>
+              !Object.hasOwn(images, alias) && Object.hasOwn(images, primary))),
+          });
+        }
+        if (Object.keys(data.config).length) {
+          const config = { ...fileSettings(), ...data.config };
+          if (data.config.debug === false) delete config.debug;
+          await writeSettingsFiles(config);
+        }
+        await activateFolderState();
+      }
+
+      async function importPreviousFolder() {
+        try {
+          const source = await window.showDirectoryPicker({ id: "zuicy-import", mode: "read" });
+          const data = await readWidgetFolder(source, { importing: true });
+          if (!Object.keys(data.config).length && !data.files.length) {
+            throw new Error("이 폴더에 디자인 설정이나 아티스트 이미지가 없습니다.");
+          }
+          await queueFolderWrite(async () => {
+            await restoreWidgetData(data);
+            await saveWidgetBackup();
+            setFolderStatus("이전 폴더의 디자인과 아티스트 이미지를 가져왔습니다.");
+          });
+        } catch (error) {
+          if (error.name !== "AbortError") setFolderStatus(`가져오기에 실패했습니다: ${error.message}`);
+        }
+      }
+
+      async function restorePreviousBackup() {
+        try {
+          if (!directoryHandle || !await ensureDirectoryPermission(true)) {
+            throw new Error("위젯 폴더를 연결해 주세요.");
+          }
+          await queueFolderWrite(async () => {
+            const record = await widgetBackupRecord();
+            const backup = availableWidgetBackup(record);
+            if (!backup) throw new Error("이 브라우저에 저장된 백업이 없습니다.");
+            await restoreWidgetData(backup.data);
+            await saveWidgetBackup({ restored: true });
+            setFolderStatus("디자인과 아티스트 이미지를 복원했습니다.");
+          });
+        } catch (error) {
+          setFolderStatus(`복원에 실패했습니다: ${error.message}`);
+        }
+      }
+
+      async function requireWidgetFolder() {
+        if (!await ensureDirectoryPermission(false)) throw new Error("위젯 폴더를 연결해 주세요.");
+        await directoryHandle.getFileHandle("index.html");
+      }
+
       async function loadSettingsFile() {
         try {
           const handle = await directoryHandle.getFileHandle(CONFIG_FILE);
-          applySettings(JSON.parse(await (await handle.getFile()).text()));
+          applySettings(JSON.parse(await (await handle.getFile()).text()), { fromFile: true });
           persistSettings();
         } catch {
           // A connected folder may not have a configuration file yet.
@@ -439,16 +673,29 @@
         syncPreviewBridge();
       }
 
-      async function writeArtistManifest() {
+      async function writeArtistFiles(manifest) {
         const directory = await ensureArtistDirectory();
-        const manifest = { images: artistManifest, aliases: artistAliases };
         await Promise.all([
           directory.getFileHandle(MANIFEST_FILE, { create: true })
             .then(handle => writeFile(handle, JSON.stringify(manifest, null, 2))),
           directory.getFileHandle(MANIFEST_SCRIPT_FILE, { create: true })
             .then(handle => writeFile(handle, `window.__zuicyArtistImages = ${JSON.stringify(manifest)};\n`)),
         ]);
+      }
+
+      async function writeArtistManifest() {
+        await writeArtistFiles({ images: artistManifest, aliases: artistAliases });
         persistArtistManifest();
+        await saveWidgetBackup();
+      }
+
+      async function writeSettingsFiles(config) {
+        await Promise.all([
+          directoryHandle.getFileHandle(CONFIG_FILE, { create: true })
+            .then(handle => writeFile(handle, JSON.stringify(config, null, 2))),
+          directoryHandle.getFileHandle(CONFIG_SCRIPT_FILE, { create: true })
+            .then(handle => writeFile(handle, `window.__zuicyConfig = ${JSON.stringify(config)};\n`)),
+        ]);
       }
 
       async function saveSettings() {
@@ -458,16 +705,14 @@
         connectDashboardSocket();
         refreshDiagnostics();
         refreshQueue();
-        if (!directoryHandle || !await ensureDirectoryPermission(false)) return;
+        const config = fileSettings();
         try {
-          const config = settings();
-          await Promise.all([
-            directoryHandle.getFileHandle(CONFIG_FILE, { create: true })
-              .then(handle => writeFile(handle, JSON.stringify(config, null, 2))),
-            directoryHandle.getFileHandle(CONFIG_SCRIPT_FILE, { create: true })
-              .then(handle => writeFile(handle, `window.__zuicyConfig = ${JSON.stringify(config)};\n`)),
-          ]);
-          setFolderStatus("widget-config.json과 widget-config.js가 저장되었습니다 — 위젯에 3초 내 반영됩니다.");
+          await queueFolderWrite(async () => {
+            if (!directoryHandle || !await ensureDirectoryPermission(false)) return;
+            await writeSettingsFiles(config);
+            await saveWidgetBackup({ config: designSettings(config) });
+            setFolderStatus("widget-config.json과 widget-config.js가 저장되었습니다 — 위젯에 3초 내 반영됩니다.");
+          });
         } catch (error) {
           setFolderStatus(`설정 저장에 실패했습니다: ${error.message}`);
         }
@@ -491,13 +736,16 @@
           return;
         }
         try {
-          if (!directoryHandle) {
-            directoryHandle = await window.showDirectoryPicker({ mode: "readwrite" });
-            await storeDirectoryHandle(directoryHandle);
-          }
-          if (!await ensureDirectoryPermission(true)) throw new Error("쓰기 권한이 필요합니다.");
-          await activateFolderState();
-          setFolderStatus("위젯 폴더가 연결되었습니다.");
+          const selected = await window.showDirectoryPicker({ id: "zuicy-widget", mode: "readwrite" });
+          await queueFolderWrite(async () => {
+            await selected.getFileHandle("index.html");
+            await storeDirectoryHandle(selected);
+            directoryHandle = selected;
+            await activateFolderState();
+            importFolderButton.disabled = false;
+            await saveWidgetBackup({ onConnect: true });
+            setFolderStatus("위젯 폴더가 연결되었습니다.");
+          });
         } catch (error) {
           setFolderStatus(`폴더 연결이 취소되었거나 실패했습니다: ${error.message}`);
         }
@@ -506,6 +754,7 @@
       async function restoreFolder() {
         if (!window.showDirectoryPicker || !window.indexedDB) return;
         try {
+          showWidgetBackup(await widgetBackupRecord());
           directoryHandle = await storedDirectoryHandle();
           if (!directoryHandle) return;
           if (!await ensureDirectoryPermission(false)) {
@@ -514,8 +763,13 @@
             setFolderStatus("위젯 폴더를 다시 연결해야 합니다.");
             return;
           }
-          await activateFolderState();
-          setFolderStatus("이전에 연결한 위젯 폴더를 사용 중입니다.");
+          await queueFolderWrite(async () => {
+            await requireWidgetFolder();
+            await activateFolderState();
+            importFolderButton.disabled = false;
+            await saveWidgetBackup({ onConnect: true });
+            setFolderStatus("이전에 연결한 위젯 폴더를 사용 중입니다.");
+          });
         } catch {
           directoryHandle = null;
         }
@@ -531,7 +785,7 @@
       }
 
       function downloadConfig() {
-        const config = settings();
+        const config = fileSettings();
         downloadFile(CONFIG_FILE, JSON.stringify(config, null, 2), "application/json");
         downloadFile(CONFIG_SCRIPT_FILE, `window.__zuicyConfig = ${JSON.stringify(config)};\n`, "text/javascript");
         setFolderStatus("widget-config.json과 widget-config.js를 다운로드했습니다. index.html 옆에 함께 넣으세요.");
@@ -618,23 +872,25 @@
       async function refreshDiagnostics() {
         restAvailable = false;
         try {
-          for (const [version, path] of [["v2", "/api/v2/playback"], ["v1", "/api/v1/playback/active"]]) {
-            const response = await apiFetch(path);
-            let status;
-            if (response.ok) {
-              status = "REST API가 정상입니다";
-            } else if (response.status === 401) {
-              status = "Cider 앱 토큰을 확인해 주세요";
-            } else if (response.status === 403) {
-              const body = await response.json().catch(() => null);
-              const code = body?.error?.code ?? body?.error;
-              if (code === "UNAUTHORIZED_APP_TOKEN") status = "Cider 앱 토큰을 확인해 주세요";
-              if (code === "INSUFFICIENT_SCOPE") status = "Cider 앱 토큰에 재생 권한(Playback)이 필요합니다";
-            }
-            if (!status) continue;
+          let version = "v2";
+          let response = await apiFetch("/api/v2/playback");
+          if (await isMissingCiderRoute(response)) {
+            version = "v1";
+            response = await apiFetch("/api/v1/playback/active");
+          }
+          let status;
+          if (response.ok) {
+            status = "REST API가 정상입니다";
+          } else if (response.status === 401 || response.status === 403) {
+            const body = await response.json().catch(() => null);
+            const code = body?.error?.code ?? body?.code ?? body?.error;
+            status = code === "INSUFFICIENT_SCOPE"
+              ? "Cider 앱 토큰에 재생 권한(Playback)이 필요합니다"
+              : "Cider 앱 토큰을 확인해 주세요";
+          }
+          if (status) {
             restAvailable = true;
             restDiagnostic = `${status} (${version})`;
-            break;
           }
         } catch {
           // file:// pages can be blocked by CORS even when Cider is available.
@@ -657,13 +913,15 @@
         return [];
       }
 
+      async function loadLegacyQueue() {
+        const response = await apiFetch("/api/v1/playback/queue");
+        if (!response.ok) throw new Error(`queue: ${response.status}`);
+        return findQueueArray(unwrap(await response.json()));
+      }
+
       async function loadUpcomingItems() {
         const positionResponse = await apiFetch("/api/v2/queue/position");
-        if (positionResponse.status === 404) {
-          const legacyResponse = await apiFetch("/api/v1/playback/queue");
-          if (!legacyResponse.ok) throw new Error(`queue: ${legacyResponse.status}`);
-          return findQueueArray(unwrap(await legacyResponse.json()));
-        }
+        if (await isMissingCiderRoute(positionResponse)) return loadLegacyQueue();
         if (!positionResponse.ok) throw new Error(`queue position: ${positionResponse.status}`);
         const { position, total } = unwrap(await positionResponse.json());
         if (!Number.isInteger(position)) throw new Error("invalid queue position");
@@ -671,6 +929,7 @@
         if (offset >= total) return [];
 
         const response = await apiFetch(`/api/v2/queue?offset=${offset}&limit=3`);
+        if (await isMissingCiderRoute(response)) return loadLegacyQueue();
         if (!response.ok) throw new Error(`queue: ${response.status}`);
         return unwrap(await response.json()).items.map(item => item.track);
       }
@@ -796,7 +1055,8 @@
           if (!url) throw new Error("완전 일치 아티스트 사진을 찾지 못했습니다.");
           const response = await fetch(url);
           if (!response.ok) throw new Error(`이미지 요청에 실패했습니다: ${response.status}`);
-          await saveArtistBlob(artist.name, await response.blob());
+          const blob = await response.blob();
+          await queueFolderWrite(() => saveArtistBlob(artist.name, blob));
           setFolderStatus(`${artist.name} 이미지가 저장되었습니다.`);
         } catch (error) {
           setFolderStatus(error.message);
@@ -811,7 +1071,8 @@
         try {
           const response = await fetch(url);
           if (!response.ok) throw new Error(`이미지 요청에 실패했습니다: ${response.status}`);
-          await saveArtistBlob(artist.name, await response.blob());
+          const blob = await response.blob();
+          await queueFolderWrite(() => saveArtistBlob(artist.name, blob));
         } catch {
           setFolderStatus("URL 이미지 다운로드에 실패했습니다 — CORS를 허용하는 URL인지 확인하세요.");
         }
@@ -938,7 +1199,7 @@
               artistFileInput.click();
             }),
             artistButton("URL로 교체", () => replaceArtistFromUrl(key)),
-            artistButton("삭제", () => deleteArtistImage(key)),
+            artistButton("삭제", () => queueFolderWrite(() => deleteArtistImage(key))),
           );
 
           const aliasField = document.createElement("div");
@@ -951,7 +1212,7 @@
           aliasHelp.hidden = hasImage;
           aliasAddButton.addEventListener("click", async () => {
             try {
-              await addArtistAlias(key, aliasInput.value);
+              await queueFolderWrite(() => addArtistAlias(key, aliasInput.value));
               aliasInput.value = "";
             } catch (error) {
               setFolderStatus(error.message);
@@ -962,7 +1223,7 @@
             const name = artists.get(alias)?.name ?? alias;
             item.append(document.createTextNode(name), artistButton("삭제", async () => {
               try {
-                await deleteArtistAlias(alias);
+                await queueFolderWrite(() => deleteArtistAlias(alias));
               } catch (error) {
                 setFolderStatus(`별칭 삭제에 실패했습니다: ${error.message}`);
               }
@@ -1002,6 +1263,17 @@
         scrollbarIdleTimer = setTimeout(() => grid.classList.remove("is-scrolling"), 700);
       }, { passive: true });
 
+      document.getElementById("connection-form").addEventListener("submit", event => event.preventDefault());
+      if (ciderHosted) {
+        hostInput.value = location.host;
+        hostInput.readOnly = true;
+        tokenStorageStatus.hidden = false;
+        setFolderStatus("위젯 디자인만 설정 파일에 저장됩니다.");
+        document.getElementById("obs-local-instructions").hidden = true;
+        document.getElementById("obs-cider-instructions").hidden = false;
+        document.getElementById("obs-widget-url").textContent = new URL("index.html", location.href).href;
+      }
+
       preview.addEventListener("load", syncPreviewBridge);
       [hostInput, tokenInput, fontInput].forEach(input => input.addEventListener("input", event => {
         flashSetting(event.target);
@@ -1011,6 +1283,9 @@
         flashSetting(event.target);
         saveSettings();
       });
+      document.getElementById("backup-actions").hidden = !window.showDirectoryPicker;
+      importFolderButton.addEventListener("click", importPreviousFolder);
+      restoreBackupButton.addEventListener("click", restorePreviousBackup);
       connectFolderButton.addEventListener("click", connectFolder);
       downloadConfigButton.addEventListener("click", downloadConfig);
       refreshDiagnosticsButton.addEventListener("click", refreshDiagnostics);
@@ -1032,7 +1307,7 @@
         const artist = artists.get(artistFileInput.dataset.key);
         if (file && artist) {
           try {
-            await saveArtistBlob(artist.name, file);
+            await queueFolderWrite(() => saveArtistBlob(artist.name, file));
           } catch (error) {
             setFolderStatus(error.message);
           }

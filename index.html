@@ -7,6 +7,12 @@
   <link rel="stylesheet" href="assets/css/widget.css">
 </head>
 <body>
+  <form id="obs-token-setup" hidden style="max-width:460px;padding:8px 12px;background:#151515;color:#fff">
+    <label for="obs-token">Cider 앱 토큰</label>
+    <input id="obs-token" type="password" autocomplete="off" spellcheck="false">
+    <button type="submit">저장</button>
+    <div id="obs-token-status" role="status">이 OBS 브라우저에 저장합니다. 빈 값으로 저장하면 토큰을 지웁니다.</div>
+  </form>
   <main id="widget" class="c-nowplaying is-hidden" aria-live="off">
     <div class="backdrop" aria-hidden="true">
       <img class="backdrop-image" alt="">
@@ -30,22 +36,27 @@
   </main>
 
   <script src="assets/js/socket.io.min.js"></script>
+  <script src="assets/js/cider-api.js"></script>
   <script>
     (() => {
       "use strict";
 
       const params = new URLSearchParams(location.search);
+      const ciderHosted = location.protocol === "http:" && location.pathname.startsWith("/plugins/")
+        && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+      const obsTokenKey = "zuicy-obs-token";
+      const obsToken = ciderHosted && window.parent === window ? readObsToken() : "";
       const validBgModes = ["art", "artist", "accent"];
       const urlOverrides = {
-        host: params.has("host") ? params.get("host") : null,
-        token: params.has("token") ? params.get("token") : null,
+        host: ciderHosted ? null : params.get("host"),
+        token: ciderHosted ? null : params.get("token"),
         bg: validBgModes.includes(params.get("bg")) ? params.get("bg") : null,
         font: params.has("font") ? params.get("font") : null,
       };
       const debugFromUrl = params.get("debug") === "1";
       const canFetchLocalFiles = location.protocol !== "file:";
-      let host = urlOverrides.host || "localhost:10767";
-      let token = urlOverrides.token ?? "";
+      let host = ciderHosted ? location.host : urlOverrides.host || "localhost:10767";
+      let token = ciderHosted ? obsToken : urlOverrides.token ?? "";
       let bgMode = urlOverrides.bg ?? "art";
       let baseUrl = `http://${host.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
 
@@ -71,7 +82,7 @@
       const artworkColorCache = new Map();
       let trackId = null;
       let playbackState = "stopped";
-      let snapshotAuthFailed = false;
+      let snapshotAuthFailed = ciderHosted;
       let snapshotRequestId = 0;
       let snapshotRetryCount = 0;
       let snapshotRetryTimer = null;
@@ -98,6 +109,61 @@
       let debugSocket = "socket: disconnected";
       let debugLastWarn = "";
       const defaultFontFamily = getComputedStyle(document.body).fontFamily;
+
+      function readObsToken() {
+        try {
+          return localStorage.getItem(obsTokenKey) ?? "";
+        } catch {
+          return "";
+        }
+      }
+
+      function showObsTokenSetup() {
+        const form = document.getElementById("obs-token-setup");
+        const input = document.getElementById("obs-token");
+        const status = document.getElementById("obs-token-status");
+        form.hidden = false;
+        input.value = obsToken;
+        form.addEventListener("submit", async event => {
+          event.preventDefault();
+          const value = input.value.trim();
+          const button = form.querySelector("button");
+          button.disabled = true;
+          try {
+            if (value) {
+              const options = {
+                headers: { apptoken: value },
+                cache: "no-store",
+                signal: AbortSignal.timeout(5000),
+              };
+              let response = await fetch("/api/v2/playback", options);
+              if (await isMissingCiderRoute(response)) {
+                response = await fetch("/api/v1/playback/is-playing", options);
+              }
+              if (!response.ok) {
+                status.textContent = response.status === 401 || response.status === 403
+                  ? "Cider 앱 토큰과 재생 권한(Playback)을 확인해 주세요."
+                  : `Cider 연결에 실패했습니다 (${response.status}).`;
+                return;
+              }
+              localStorage.setItem(obsTokenKey, value);
+            } else {
+              localStorage.removeItem(obsTokenKey);
+            }
+            input.value = "";
+            status.textContent = "저장했습니다. OBS 브라우저 소스 URL에서 ?setup=1을 지워 주세요.";
+          } catch {
+            status.textContent = "Cider 연결 또는 OBS 브라우저 저장소를 확인해 주세요.";
+          } finally {
+            button.disabled = false;
+          }
+        });
+      }
+
+      if (ciderHosted && window.parent === window && params.get("setup") === "1") {
+        showObsTokenSetup();
+        return;
+      }
 
       function unwrap(value) {
         return value && typeof value === "object" ? (value.info ?? value.data ?? value) : value;
@@ -546,8 +612,10 @@
         const configuredToken = typeof config?.token === "string" ? config.token : "";
         const configuredBg = validBgModes.includes(config?.bg) ? config.bg : "art";
         const configuredFont = typeof config?.font === "string" ? config.font : "";
-        const nextHost = urlOverrides.host || configuredHost || "localhost:10767";
-        const nextToken = urlOverrides.token ?? configuredToken;
+        const nextHost = ciderHosted ? location.host : urlOverrides.host || configuredHost || "localhost:10767";
+        const nextToken = ciderHosted
+          ? (source === "bridge" ? configuredToken : obsToken)
+          : urlOverrides.token ?? configuredToken;
         const nextBg = urlOverrides.bg ?? configuredBg;
         const nextFont = urlOverrides.font ?? configuredFont;
         const connectionChanged = nextHost !== host || nextToken !== token;
@@ -564,6 +632,10 @@
         host = nextHost;
         token = nextToken;
         baseUrl = `http://${host.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
+        if (ciderHosted) {
+          snapshotAuthFailed = true;
+          hideNow();
+        }
         if (widgetInitialized) {
           reconnectSocket();
           loadSnapshot();
@@ -698,7 +770,8 @@
       }
 
       window.addEventListener("message", event => {
-        if (event.source !== window.parent || (canFetchLocalFiles && event.origin !== location.origin)) return;
+        if (window.parent === window || event.source !== window.parent
+          || (canFetchLocalFiles && event.origin !== location.origin)) return;
         const message = event.data;
         if (!message || typeof message !== "object") return;
         if (message.type === "zuicy:config" && message.config && typeof message.config === "object") {
@@ -749,6 +822,7 @@
         if (!response.ok) {
           const error = new Error(`${path}: ${response.status}`);
           error.status = response.status;
+          error.routeMissing = await isMissingCiderRoute(response, text);
           error.summary = text.slice(0, 300);
           try {
             const body = JSON.parse(text);
@@ -811,8 +885,8 @@
           setPlaybackState(payload.state ?? (payload.time?.isPlaying ? "playing" : "paused"));
         } catch (error) {
           if (requestId !== snapshotRequestId) return;
-          v2RouteMissing = error.status === 404 && (!error.code || error.code === "Not Found" || error.code === "ROUTE_NOT_FOUND");
-          reportSnapshotFailure("v2", error);
+          v2RouteMissing = error.routeMissing === true;
+          if (!v2RouteMissing) reportSnapshotFailure("v2", error);
         }
 
         if (v2RouteMissing) {

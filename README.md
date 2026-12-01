@@ -13,45 +13,53 @@
 
 ### 1. Cider 설정
 
-Settings → Connectivity에서 RPC/API와 WebSocket을 켜 주세요. 인증이 켜져 있다면 같은 화면의 API Tokens에서 앱 토큰을 만드세요. 재생 정보에는 **Playback**, 대시보드의 다음 곡에는 **Queue** 권한이 필요합니다.
+**Settings → Connectivity**에서 RPC/API와 WebSocket을 켜세요. 인증을 사용하는 경우 같은 화면의 **API Tokens**에서 앱 토큰을 발급하세요. 위젯에는 **Playback**, 대시보드의 다음 곡 목록에는 **Queue** 권한이 필요합니다.
 
-### 2. OBS에 추가
+### 2. ZIP 선택 및 설치
 
-OBS에서 브라우저 소스를 추가하고 크기를 460 × 120으로 맞춰 주세요. Cider가 로컬 파일 연결을 허용하면 **로컬 파일**을 체크하고 `index.html`을 선택하세요.
+| 환경 | ZIP | 설치 |
+| --- | --- | --- |
+| Cider 4 · v2 | `zuicy-widget-cider-<버전>.zip` | 릴리스의 `cider://install-plugin` 주소를 열고 Cider에서 승인한 뒤 **설정 → 확장 기능**에서 Zuicy를 활성화하세요. |
+| 기존 Cider · v1 | `zuicy-widget-<버전>.zip` | 새 폴더에 압축을 풀고 OBS 브라우저 소스의 **로컬 파일**에서 새 `index.html`을 선택하세요. 기존 로컬 설정 파일과 `artist-images/`는 새 폴더로 옮기세요. |
 
-로컬 파일에서 연결이 막히면 압축을 푼 위젯 폴더에서 아래 명령을 실행하세요(Python 3 필요). OBS의 **로컬 파일** 체크를 끄고 URL에 `http://localhost:8080/index.html`을 넣으세요. 대시보드는 `http://localhost:8080/dashboard.html`에서 열 수 있습니다.
+[최신 릴리스에서 ZIP과 Cider 설치 주소 보기](https://github.com/sekkamoyou/zuicy-widget/releases/latest)
 
-```sh
-python3 -m http.server 8080 --bind 127.0.0.1
-```
+수동 설치가 필요한 경우 플러그인 ZIP을 [Cider 앱 데이터 폴더](https://taproom.cider.sh/faq?article=app-data-location)의 `plugins/io.github.sekkamoyou.zuicy`에 풉니다. `plugin.yml`과 `dashboard.html`이 그 폴더 바로 아래에 있어야 합니다. 토큰이 들어 있는 예전 설정은 Cider가 제공하는 폴더에 복사하지 마세요.
 
-토큰이 필요하면 대시보드에서 위젯 폴더를 연결한 다음 토큰을 입력하세요. OBS 위젯은 그 폴더에 저장된 설정 파일을 읽습니다.
+### 3. Cider 4 위젯을 OBS에 추가
 
-위젯은 곡이 재생 중일 때만 보입니다. 일시정지하면 2초 뒤에, Cider 연결이 끊기면 바로 사라집니다.
+1. OBS에서 **브라우저 소스**를 추가하고 **로컬 파일**을 끈 다음 크기를 **460 × 120**으로 설정하세요.
+2. URL에 `http://127.0.0.1:10767/plugins/io.github.sekkamoyou.zuicy/index.html`을 넣으세요. Cider의 포트를 바꿨다면 주소에도 같은 포트를 사용하세요.
+3. 인증을 쓰는 경우 URL 끝에 `?setup=1`을 붙이고 소스의 **상호작용**에서 앱 토큰을 입력해 저장하세요. 저장 후 `?setup=1`을 지우세요. 토큰을 지우려면 입력란을 비우고 저장하면 됩니다.
 
-### 3. 대시보드 (선택)
+위젯은 재생 중에 표시됩니다. 일시정지하면 2초 뒤에, Cider 연결이 끊기면 바로 사라집니다.
 
-`dashboard.html`을 Chrome이나 Edge에서 열면 미리보기를 보면서 설정을 바꿀 수 있습니다.
+### 4. 대시보드와 업데이트
 
-**위젯 폴더 연결**을 누르고 `index.html`이 있는 폴더의 쓰기 권한을 허용해 주세요. 이후 설정을 바꾸면 폴더에 저장되고 OBS 위젯에도 몇 초 안에 반영됩니다. 폴더 연결이 안 되는 브라우저라면 **설정 파일 다운로드**로 받은 파일 두 개를 `index.html`과 같은 폴더에 넣어 주세요.
+Cider의 **··· → 플러그인 → Zuicy 대시보드 열기**를 누르면 시스템 기본 브라우저가 열립니다. 직접 열 주소는 `http://127.0.0.1:10767/plugins/io.github.sekkamoyou.zuicy/dashboard.html`입니다. 앱 토큰은 대시보드와 OBS에 각각 입력하세요. 대시보드의 토큰과 백업은 브라우저 프로필과 주소(호스트·포트)별로 저장됩니다.
+
+대시보드에서 **위젯 폴더 연결**을 누르고 설치 폴더에 쓰기 권한을 허용하면 디자인 변경이 OBS에 반영됩니다. 폴더 연결을 지원하지 않는 브라우저에서는 **설정 파일 다운로드**로 받은 두 파일을 `index.html` 옆에 넣으세요.
+
+- **이전 위젯 폴더에서 가져오기** · 기존 위젯 폴더를 선택해 디자인과 아티스트 사진·별칭을 옮기세요. 토큰은 가져오지 않습니다. JPG, PNG, WebP, GIF, AVIF, BMP, ICO를 지원합니다.
+- **업데이트 후 복원** · Cider 설치기는 플러그인 폴더를 교체합니다. 업데이트 전에 연결된 대시보드에서 자동 백업 상태를 확인하고, 업데이트 후 같은 주소와 브라우저 프로필에서 **이전 설정 복원**을 누르세요. 이전 버전에 백업 기능이 없다면 업데이트 전에 위젯 폴더를 복사해 두고, 업데이트 후 그 복사본에서 가져오세요.
+
+가져오기와 복원은 이름이 겹치는 이미지와 설정을 덮어씁니다. 사이트 데이터를 지우면 브라우저에 저장된 백업도 삭제됩니다.
 
 ## 설정
 
 아래는 `widget-config.js`의 기본 설정입니다.
 
 ```js
-window.__zuicyConfig = { "host": "localhost:10767", "token": "", "bg": "art", "font": "" };
+window.__zuicyConfig = { "bg": "art", "font": "" };
 ```
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
-| `host` | `localhost:10767` | Cider 주소 |
-| `token` | | Cider 앱 토큰 (인증을 켰을 때만) |
 | `bg` | `art` | `art` 앨범아트, `artist` 아티스트 사진, `accent` 단색 |
 | `font` | | OBS PC에 설치된 폰트 이름 |
 | `debug` | `false` | 위젯 하단에 진단 정보 표시 (URL에서는 `debug=1`) |
 
-`host`, `token`, `bg`, `font`를 URL 파라미터(예: `index.html?bg=artist`)로 지정하면 파일 설정보다 우선합니다. OBS 로컬 파일 모드에서는 URL 파라미터가 유지되지 않을 수 있으니 평소 설정은 파일에 저장해 주세요.
+`bg`, `font`를 URL 파라미터(예: `index.html?bg=artist`)로 지정하면 파일 설정보다 우선합니다. Cider 내장 서버에서 열면 현재 주소로 API에 연결합니다. 기존 로컬 파일이나 별도 호스트에서 사용하던 설치는 `host`, `token` 설정을 계속 읽습니다.
 
 `widget-config.json`은 같은 내용의 JSON 버전입니다. http로 띄웠는데 JS 파일이 없을 때만 읽습니다.
 
@@ -79,14 +87,18 @@ window.__zuicyArtistImages = {
 
 ## 안 될 때
 
-- 위젯이 안 보이면 Cider에서 곡을 재생하고, 대시보드에서 연결 상태와 앱 토큰을 확인해 주세요. `file://`에서 연결이 막히면 위의 로컬 HTTP 방식으로 열어 주세요.
+- 위젯이 안 보이면 곡이 재생 중인지 확인하세요. OBS에서 `?setup=1`로 앱 토큰과 **Playback** 권한을 확인할 수 있습니다. 대시보드의 연결 상태는 대시보드에 입력한 토큰으로 확인합니다.
 - 설정이 반영되지 않으면 `index.html`과 같은 폴더에 `widget-config.js`가 있는지 확인해 주세요.
 - 그래도 원인을 모르겠다면 설정에 `"debug": true`를 넣어 보세요. 위젯 하단에 설정을 어디서 읽었는지, 아티스트 사진을 어디서 가져왔는지, API 버전과 소켓 연결 상태가 표시됩니다.
 
 ## 알려진 문제
 
 - 위젯 크기는 460 × 120으로 고정되어 있습니다.
-- v1 API만 있는 Cider에서는 콘솔에 v2 404 경고가 반복해서 찍힙니다. 동작에는 영향이 없습니다.
+
+## 확인한 환경
+
+- macOS에서 Cider 4.0.40의 플러그인 설치, OBS와 대시보드의 v2 연결, Cider 메뉴에서 기본 브라우저로 대시보드 열기를 확인했습니다.
+- 기존 v1 폴백은 모의 API로 확인했습니다. Windows에서 Cider 4 플러그인 메뉴와 OBS 연결은 실기 확인 전입니다.
 
 ## 개발
 
@@ -106,13 +118,13 @@ sass --no-source-map assets/sass/style.scss assets/css/style.css    # 대시보�
 sass --no-source-map assets/sass/widget.scss assets/css/widget.css  # 위젯
 ```
 
-OBS PC로 옮길 ZIP 파일을 만듭니다.
+일반 ZIP과 Cider 플러그인 ZIP을 함께 만듭니다. 아래 버전은 명령의 예시입니다.
 
 ```sh
-zip -r ../zuicy.zip index.html dashboard.html widget-config.* assets LICENSE -x "*.DS_Store" "assets/sass/*"
+python3 tools/package-release.py 0.1.2 --output ../zuicy-release
 ```
 
-ZIP에는 현재 설정 파일이 들어갑니다. 앱 토큰이 저장된 ZIP은 공유하지 마세요. 아티스트 사진과 별칭을 옮기려면 `artist-images/` 폴더도 `index.html` 옆에 복사해 주세요.
+두 ZIP은 초기 디자인 설정으로 생성됩니다. 개인 설정과 아티스트 사진은 사용 환경에서 따로 옮깁니다.
 
 ## 라이선스
 

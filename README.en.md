@@ -13,45 +13,53 @@ A Now Playing widget for OBS that shows what's playing in [Cider](https://cider.
 
 ### 1. Cider
 
-Turn on RPC/API and WebSocket in Settings → Connectivity. If authentication is enabled, create an app token under API Tokens on the same screen. The widget needs **Playback** access, and the dashboard needs **Queue** access to list upcoming tracks.
+Enable RPC/API and WebSocket in **Settings → Connectivity**. If you use authentication, create an app token under **API Tokens**. The widget needs **Playback** access. The upcoming tracks list in the dashboard also needs **Queue** access.
 
-### 2. OBS
+### 2. Choose and install a ZIP
 
-Add a Browser source in OBS and set its size to 460 × 120. If Cider allows local file connections, check **Local file** and pick `index.html`.
+| Setup | ZIP | Install |
+| --- | --- | --- |
+| Cider 4 · v2 | `zuicy-widget-cider-<version>.zip` | Open the `cider://install-plugin` address from the release, approve the install in Cider, then enable Zuicy in **Settings → Extensions**. |
+| Existing Cider · v1 | `zuicy-widget-<version>.zip` | Extract to a new folder. Select the new `index.html` in the OBS Browser source's **Local file** setting, then copy over your existing local configuration and `artist-images/`. |
 
-If Cider blocks the local file connection, run this command from the extracted widget folder (requires Python 3). In OBS, uncheck **Local file** and enter `http://localhost:8080/index.html` as the URL. The dashboard is at `http://localhost:8080/dashboard.html`.
+[Get the ZIPs and Cider install address from the latest release](https://github.com/sekkamoyou/zuicy-widget/releases/latest)
 
-```sh
-python3 -m http.server 8080 --bind 127.0.0.1
-```
+For a manual install, extract the plugin ZIP to `plugins/io.github.sekkamoyou.zuicy` in the [Cider app data folder](https://taproom.cider.sh/faq?article=app-data-location). Put `plugin.yml` and `dashboard.html` directly in that folder. Keep old config files containing tokens out of the folder Cider serves.
 
-If you need a token, connect the widget folder in the dashboard and then enter the token. The OBS widget reads the configuration files saved to that folder.
+### 3. Add the Cider 4 widget to OBS
 
-The widget only shows while something is playing. It hides 2 seconds after you pause, and right away if Cider disconnects.
+1. Add a **Browser** source, leave **Local file** unchecked, and set the size to **460 × 120**.
+2. Use `http://127.0.0.1:10767/plugins/io.github.sekkamoyou.zuicy/index.html` as the source URL. If you changed Cider's port, use the same port in the URL.
+3. If you use authentication, append `?setup=1`, open **Interact** on the source, and save the Cider app token. Remove `?setup=1` after saving. To clear the token, save the form with the field blank.
 
-### 3. Dashboard (optional)
+The widget shows while something is playing. It hides 2 seconds after you pause and immediately if Cider disconnects.
 
-Open `dashboard.html` in Chrome or Edge to change settings with a live preview. The dashboard UI is in Korean for now.
+### 4. Dashboard and updates
 
-Click **위젯 폴더 연결** (connect widget folder), select the folder with `index.html`, and grant write access. Changes are then saved to that folder and appear in OBS within a few seconds. In browsers that can't connect a folder, use **설정 파일 다운로드** (download config files) and put both files next to `index.html`.
+In Cider, choose **··· → Plugins → Zuicy 대시보드 열기** (Open Zuicy dashboard) to open the system default browser. You can also open `http://127.0.0.1:10767/plugins/io.github.sekkamoyou.zuicy/dashboard.html` directly. Enter the app token separately in the dashboard and OBS. Dashboard tokens and backups are stored per browser profile and address (host and port).
+
+In the dashboard, choose **위젯 폴더 연결** (Connect widget folder), select the installation folder, and grant write access. Appearance changes then show up in OBS. If your browser doesn't support connecting a folder, use **설정 파일 다운로드** (Download config files) and place both files next to `index.html`.
+
+- **Import from a previous folder** · Choose **이전 위젯 폴더에서 가져오기** to import appearance settings, artist photos, and aliases. The import skips tokens and supports JPG, PNG, WebP, GIF, AVIF, BMP, and ICO.
+- **Restore after updating** · The Cider installer replaces the plugin folder. Check that the connected dashboard has saved an automatic backup before updating. After updating, open the same address in the same browser profile and choose **이전 설정 복원** (Restore previous settings). If your earlier version has no backup feature, copy the widget folder before updating and import from that copy afterward.
+
+Import and restore overwrite matching settings and filenames. Clearing the site's data also clears the browser backup.
 
 ## Settings
 
 Default `widget-config.js`:
 
 ```js
-window.__zuicyConfig = { "host": "localhost:10767", "token": "", "bg": "art", "font": "" };
+window.__zuicyConfig = { "bg": "art", "font": "" };
 ```
 
 | Key | Default | |
 |---|---|---|
-| `host` | `localhost:10767` | Cider address |
-| `token` | | Cider app token, only if you turned on authentication |
 | `bg` | `art` | `art` album art, `artist` artist photo, `accent` solid color |
 | `font` | | Name of a font installed on the OBS PC |
 | `debug` | `false` | Show diagnostics at the bottom of the widget. Use `debug=1` in the URL |
 
-URL parameters for `host`, `token`, `bg`, and `font` (for example, `index.html?bg=artist`) override the file settings. OBS local file mode can drop URL parameters, so keep your usual settings in the file.
+URL parameters for `bg` and `font` (for example, `index.html?bg=artist`) override the file settings. When opened from Cider's server, the pages use the current origin for the API. Existing local file or separately hosted setups can still read `host` and `token` settings.
 
 `widget-config.json` is a JSON version of the same file. It's only read over http, when the JS file is missing.
 
@@ -79,14 +87,18 @@ window.__zuicyArtistImages = {
 
 ## Troubleshooting
 
-- If the widget is missing, play a track in Cider and check the connection and app token in the dashboard. If `file://` is blocked, use the local HTTP setup above.
+- If the widget is missing, check that Cider is playing. Open the OBS source with `?setup=1` to check the app token and **Playback** permission. The dashboard shows connection status for the token entered there.
 - Settings not applying: check that `widget-config.js` is next to `index.html`.
 - Still stuck: add `"debug": true` to the config. The widget will show where it read its config from, where the artist photo came from, the API version, and the socket state.
 
 ## Known issues
 
 - Fixed at 460 × 120
-- On Cider builds with only the v1 API, the console keeps logging a v2 404 warning (harmless)
+
+## Tested environments
+
+- On macOS, tested the Cider 4.0.40 plugin installer, the v2 connection in OBS and the dashboard, and opening the dashboard in the system default browser from Cider's menu.
+- Tested v1 fallback with a mock API. The Cider 4 plugin menu and OBS connection haven't been tested on Windows hardware.
 
 ## Development
 
@@ -106,13 +118,13 @@ sass --no-source-map assets/sass/style.scss assets/css/style.css    # dashboard
 sass --no-source-map assets/sass/widget.scss assets/css/widget.css  # widget
 ```
 
-To bundle only what the OBS PC needs:
+Build the standalone ZIP and the Cider plugin ZIP together. The command uses an example version.
 
 ```sh
-zip -r ../zuicy.zip index.html dashboard.html widget-config.* assets LICENSE -x "*.DS_Store" "assets/sass/*"
+python3 tools/package-release.py 0.1.2 --output ../zuicy-release
 ```
 
-The ZIP includes your current configuration files. Keep it private if those files contain an app token. To move artist photos and aliases, also copy the `artist-images/` folder alongside `index.html`.
+Both ZIPs start with default appearance settings. Move personal settings and artist photos separately on the destination machine.
 
 ## License
 
